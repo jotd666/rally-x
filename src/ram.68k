@@ -7,15 +7,19 @@
 	.global kill_flag
 	.global start_level
 	.global vb_ticks_count
+	.global killed_enemy_slot
 	.global break_at_startup_flag
+	.global in_game_irq
 	.global log_ptr
 	.global	i
 	.global	aprime
 	.global	fprime
 	.global	iyl
 	.global	iyh
+	.global mainloop_sp
 	.global skip_1c4e
-
+	.global return_to_address
+	
 	.global highscore_needs_saving_flag
 	.global	regscopy
 	.global vbl_sync_counter
@@ -56,13 +60,12 @@ high_score_beaten:
 	.word	0
 vbl_sync_counter:
 	.word	0
-stack_top:
+mainloop_sp:
 	.long	0
-
-	
+return_to_address:
+	.long	0
 regscopy:
 	.skip	56
-
 fprime:
 	.word	0
 iyl:
@@ -73,8 +76,12 @@ iyh:
 	.byte	0
 i:
 	.byte	0
+in_game_irq:
+	.byte	0
 
 
+killed_enemy_slot:
+	.byte	0
 
 skip_intro_flag:
 	.byte	0

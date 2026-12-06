@@ -225,6 +225,7 @@ w\@:
 	.global osd_get_sync_period
 	.global osd_read_high_score
 	.global osd_set_first_color
+	.global osd_set_return_address
 	.global osd_write_high_score
 	.global osd_sound_start
 	.global osd_stop_engine_sound
@@ -724,6 +725,7 @@ demo_game:
 	move.b	#0xCB,(dsw_a100-p1_a000,a0)  | default dip switches, no free play, 3 lives easy
 	st.b	(a0)
 	jbsr	reset_3911
+	move.l	a7,mainloop_sp				| save stack
 	jra		start_0003					| pass control to the mpatrol core
 		
 cpu_init:
@@ -751,11 +753,11 @@ do_irq:
 	jbsr	cpu_init
 	clr.b	vbl_sync_flag
 	jbsr	osd_disable_interrupts
-	move.w	#0x2000,sr		| allow keyboard interrupt
-
-
-
+	*move.w	#0x2000,sr		| allow keyboard interrupt
+	st.b	in_game_irq
 	jbsr	irq_01f0
+	clr.b	in_game_irq
+	*move.w	#0x2300,sr      | forbid keyboard
 	jbsr	osd_enable_interrupts
 	rts
 
@@ -867,11 +869,19 @@ _vblank:
 
 
 3:
-	lea	_custom,a5
-	move.w	#0x14,(intreq,a5)
+	move.l	return_to_address,d0
+	jeq		0f
+	clr.l	return_to_address
+	move.l	d0,(62,a7)			| saved PC, after the 15 saved registers + SR
+0:
+	movem.l	(a7)+,d0-d7/a0-a6
+	rte
 
-    movem.l (a7)+,d0-d7/a0-a6
-    rte
+* < A0: address to return to once IRQ is over (return once!!)
+osd_set_return_address:
+	move.l	a0,return_to_address
+	rts
+	
 	
 *TEST_RADAR_ERASE = 1
 

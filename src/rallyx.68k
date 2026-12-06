@@ -806,8 +806,11 @@ killed_03ae:
 	CLR_I_FLAG                             	| [$03ae: ei] [freq=low, count=0%]
 	move.b	#0x01,d0                        	| [$03af: ld   a,$01] [freq=low, count=0%]
              	| [$03b1: ld   (interrupt_control_a181),a] [freq=low, count=0%]
-              	| [...]
-	jra	player_killed_by_car_16d3          	| [$03b4: jp   player_killed_by_car_16d3] [freq=low, count=0%]
+    move.b	d1,killed_enemy_slot
+	lea		player_killed_from_irq,a0
+	jbsr	osd_set_return_address
+	*| the Z80 doesn't run the rest of this tick either
+	jra	irq_exit_0460		          	| [$03b4: jp   player_killed_by_car_16d3] [freq=low, count=0%]
 next_enemy_slot_03b7:
                                          | [$03b7: inc  iy] next enemy car sprite coords
 	addq.w	#2,a3                           	| [$03b9: inc  iy] [freq=low, count=11%]
@@ -924,6 +927,7 @@ l_042e:
 	move.b	d0,(a0)                         	| [...]
 l_043b:
 	jbsr	handle_sounds_2400                	| [$043b: call handle_sounds_2400] [freq=low, count=6%]
+	* if more than 9 credits, reset count (not nice!)
 	GET_ADDRESS	nb_credits_8024,a0         	| [$043e: ld   a,(nb_credits_8024)] [freq=low, count=6%]
 	move.b	(a0),d0                         	| [...]
 	cmp.b	#0x09,d0                         	| [$0441: cp   $09] [freq=low, count=6%]
@@ -952,8 +956,16 @@ l_0448:
      	| [$045f: pop  hl] [freq=low, count=6%]
     	| [...]
 	CLR_I_FLAG                             	| [$0460: ei] [freq=low, count=6%]
+irq_exit_0460:
 	move.w	(a7)+,iyl
 	rts                                    	| [$0461: ret] [freq=low, count=6%]
+
+* main loop context after the rte: rebuild what the Z80 kept from the irq
+player_killed_from_irq:
+	move.b	killed_enemy_slot,d1				| B
+	GET_ADDRESS	player_car_structure_8068,a2	| IX, as set at $036f
+	jra		player_killed_by_car_16d3
+
 
 l_0462:
 	GET_UNCHECKED_ADDRESS	0x802d,a0                  	| [$0462: ld   hl,($802d)] [video_address] [freq=low, count=0%]
@@ -1209,7 +1221,7 @@ l_057b:
 	GET_ADDRESS	nb_credits_8024,a0         	| [$0587: ld   a,(nb_credits_8024)]
 	move.b	(a0),d0                         	| [...]
                                          | [$058a: and  a]
-	jne	l_06ab                             	| [$058b: jp   nz,$06ab]
+	jne	l_06ab                             	| [$058b: jp   nz,$06ab] credits inserted
 	GET_UNCHECKED_ADDRESS	0x8021,a0                  	| [$058e: ld   ($8021),a] [video_address]
 	move.b	d0,(a0)                         	| [...]
 	VIDEO_BYTE_DIRTY | [...]
@@ -1405,7 +1417,7 @@ l_06a2:
 	jra	l_057b                             	| [$06a8: jp   $057b]
 
 l_06ab:
-	 |  [$06ab: ld   sp,$8400]
+	move.l	mainloop_sp,a7				 |  [$06ab: ld   sp,$8400]
 	move.b	#0x02,d0                        	| [$06ae: ld   a,$02]
 	GET_UNCHECKED_ADDRESS	0x8021,a0                  	| [$06b0: ld   ($8021),a] [video_address]
 	move.b	d0,(a0)                         	| [...]
@@ -2154,7 +2166,7 @@ l_0a52:
 * or a timer in the irq)
 
 mainloop_0a7a:
-	 |  [$0a7a: ld   sp,$8400] reset stack, it's a brand new day [freq=low, count=31%]
+	move.l	mainloop_sp,a7 |  [$0a7a: ld   sp,$8400] reset stack, it's a brand new day [freq=low, count=31%]
 	GET_ADDRESS	deltax_car_vs_current_enemy_8050,a0	| [$0a7d: ld   a,(deltax_car_vs_current_enemy_8050)] [freq=low, count=31%]
 	move.b	(a0),d0                         	| [...]
 	add.b	#0x07,d0                         	| [$0a80: add  a,$07] [freq=low, count=31%]
@@ -4583,7 +4595,12 @@ zero_sounds_1544:
 	MAKE_H                                 	| [...]
 	MAKE_HL	a0                             	| [$1549: ld   (hl),a]
 	move.b	d0,(a0)                         	| [...]
+	tst.b	in_game_irq
+	jne		0f
 	jra	l_06ab                             	| [$154a: jp   $06ab]
+0:
+	lea		l_06ab,a0
+	jbra	osd_set_return_address
 
 play_credit_sounds_154d:
 	GET_ADDRESS	nb_credit_sounds_to_play_82a8,a0	| [$154d: ld   a,(nb_credit_sounds_to_play_82a8)] [freq=low, count=6%]
