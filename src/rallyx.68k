@@ -311,10 +311,8 @@ l_012d:
 	jeq	l_0136                             	| [$0131: jr   z,$0136] [freq=low, count=25%]
 	addq.b	#1,(0x0a,a2)                    	| [$0133: inc  (ix+$0a)] [freq=low, count=8%]
 l_0136:
-	add.b	(0x0b,a2),d0                     	| [$0136: add  a,(ix+$0b)] [freq=low, count=25%]
-	PUSH_SR
-	move.b	d0,(0x0b,a2)                    	| [$0139: ld   (ix+$0b),a] [freq=low, count=25%]
-	POP_SR
+	add.b	d0,(0x0b,a2)                     	| [$0136: add  a,(ix+$0b)] [freq=low, count=25%]
+											| [$0139: ld   (ix+$0b),a] [freq=low, count=25%]
 	jcc	l_0141                             	| [$013c: jr   nc,$0141] [freq=low, count=25%]
 	addq.b	#1,(0x0a,a2)                    	| [$013e: inc  (ix+$0a)] [freq=low, count=8%]
 l_0141:
@@ -670,11 +668,9 @@ l_0311:
 	jne	l_0350                             	| [$0315: jr   nz,$0350] [freq=low, count=11%]
 	move.b	(0x08,a2),d0                    	| [$0317: ld   a,(ix+$08)] [freq=low, count=11%]
 	add.b	d0,d0                            	| [$031a: add  a,a] [freq=low, count=11%]
-	add.b	#0xe0,d0                         	| [$031b: add  a,$e0] [freq=low, count=11%]
-	PUSH_SR
 	MAKE_HL	a0                             	| [$031d: res  0,(hl)] [freq=low, count=11%]
 	bclr.b	#0,(a0)                         	| [...]
-	POP_SR
+	add.b	#0xe0,d0                         	| [$031b: add  a,$e0] [freq=low, count=11%]
 	jcs	l_0323                             	| [$031f: jr   c,$0323] [freq=low, count=11%]
 	MAKE_HL	a0                             	| [$0321: set  0,(hl)] [freq=low, count=11%]
 	bset.b	#0,(a0)                         	| [...]
@@ -2324,23 +2320,25 @@ l_0b34:
 	move.b	d0,(0x13,a2)                    	| [$0b49: ld   (ix+$13),a] [freq=low, count=11%]
 	move.b	(0x08,a3),d0                    	| [$0b4c: ld   a,(iy+$08)] [freq=low, count=11%]
 	sub.b	(0x08,a2),d0                     	| [$0b4f: sub  (ix+$08)] [freq=low, count=11%]
-	PUSH_SR
-	move.b	d0,d3                           	| [$0b52: ld   d,a] [freq=low, count=11%]
-	POP_SR
-	jcc	l_0b57                             	| [$0b53: jr   nc,$0b57] [freq=low, count=11%]
-	neg.b	d0                               	| [$0b55: neg] [freq=low, count=4%]
+	jcc		1f
+	move.b	d0,d3
+	neg.b	d0
+	jra		l_0b57
+1:
+	move.b	d0,d3
 l_0b57:
 	move.b	d0,d4                           	| [$0b57: ld   e,a] [freq=low, count=11%]
 	move.b	(0x0a,a2),d0                    	| [$0b58: ld   a,(ix+$0a)] [freq=low, count=11%]
 	sub.b	(0x0a,a3),d0                     	| [$0b5b: sub  (iy+$0a)] [freq=low, count=11%]
-	PUSH_SR
+	jcc 	1f                                  | [$0b5f: jr   nc,$0b63] [freq=low, count=11%]
 	move.b	d0,d5                           	| [$0b5e: ld   h,a] [freq=low, count=11%]
-	POP_SR
-	jcc	l_0b63                             	| [$0b5f: jr   nc,$0b63] [freq=low, count=11%]
 	neg.b	d0                               	| [$0b61: neg] [freq=low, count=4%]
+	jra	l_0b63                             	
+1:
+	move.b	d0,d5                           	| [$0b5e: ld   h,a] [freq=low, count=11%]
 l_0b63:
 	move.b	d0,d6                           	| [$0b63: ld   l,a] [freq=low, count=11%]
-	move.b	d6,d0                           	| [$0b64: ld   a,l] [freq=low, count=11%]
+												| [$0b64: ld   a,l] [freq=low, count=11%]
 	cmp.b	#0x07,d0                         	| [$0b65: cp   $07] [freq=low, count=11%]
 	jcc	l_0b9c                             	| [$0b67: jr   nc,$0b9c] [freq=low, count=11%]
 	move.b	d4,d0                           	| [$0b69: ld   a,e] [freq=low, count=5%]
@@ -2788,11 +2786,8 @@ l_0d90:
 	MAKE_H                                 	| [...]
 l_0d97:
 	MAKE_HL	a0                             	| [$0d97: add  a,(hl)] [freq=low, count=11%]
-	add.b	(a0),d0                          	| [...]
-	PUSH_SR
+	add.b	d0,(a0)                          	| [...]
 	                             	| [$0d98: ld   (hl),a] [freq=low, count=11%]
-	move.b	d0,(a0)                         	| [...]
-	POP_SR
 	jcc	l_0d9e                             	| [$0d99: jr   nc,$0d9e] [freq=low, count=11%]
 	                          	| [$0d9b: dec  hl] [freq=low, count=6%]
 											| [...]
@@ -3991,43 +3986,35 @@ l_12ee:
 * < D
 * < E
 * returns C set if way is set
+* optimized by Claude A.I.
+
 check_blocked_ways_12f2:
-	movem.l	d1-d4,-(a7)                         	| [$12f2: push de] [freq=high, count=81%]
-	                          	| [$12f3: push bc] [freq=high, count=81%]
-	                        	| [...]
-	move.b	d0,d2                           	| [$12f4: ld   c,a] [freq=high, count=81%]
-	move.b	d3,d0                           	| [$12f5: ld   a,d] [freq=high, count=81%]
-	cmp.b	#0x20,d0                         	| [$12f6: cp   $20] [freq=high, count=81%]
-	jcc	l_1319                             	| [$12f8: jr   nc,$1319] [freq=high, count=81%]
-	and.b	#0x07,d0                         	| [$12fa: and  $07] [freq=high, count=81%]
-	move.b	d0,d1                           	| [$12fc: ld   b,a] [freq=high, count=81%]
-	addq.b	#1,d1                           	| [$12fd: inc  b] [freq=high, count=81%]
-	move.b	d4,d0                           	| [$12fe: ld   a,e] [freq=high, count=81%]
-	cmp.b	#0x38,d0                         	| [$12ff: cp   $38] [freq=high, count=81%]
-	jcc	l_1319                             	| [$1301: jr   nc,$1319] [freq=high, count=81%]
-	move.b	d3,d0                           	| [$1303: ld   a,d] [freq=high, count=81%]
-	lsl.b	#4,d0                            	| [$1304: add  a,a] [freq=high, count=81%]
-	                            	| [$1305: add  a,a] [freq=high, count=81%]
-	                            	| [$1306: add  a,a] [freq=high, count=81%]
-	                            	| [$1307: add  a,a] times 16 [freq=high, count=81%]
-	                           	| [$1308: rl   e] [freq=high, count=81%]
-	roxl.b	#1,d4                           	| [...]
-	add.b	d0,d0                            	| [$130a: add  a,a] [freq=high, count=81%]
-	                           	| [$130b: rl   e] [freq=high, count=81%]
-	roxl.b	#1,d4                           	| [...]
-	GET_UNCHECKED_ADDRESS	0x828f,a0                  	| [$130d: ld   a,($828f)] [video_address] [freq=high, count=81%]
-	move.b	(a0),d0                         	| [...]
-	move.b	d0,d3                           	| [$1310: ld   d,a] [freq=high, count=81%]
-	MAKE_DE	a0                             	| [$1311: ld   a,(de)] [freq=high, count=81%]
-	move.b	(a0),d0                         	| [...]
-
-	lsl.b	d1,d0                            	| [$1312: add  a,a] [freq=high, count=100%]
-												|  [$1313: djnz $1312] [freq=high, count=99%]
-	move.b	d2,d0                           	| [$1315: ld   a,c] [freq=high, count=81%]
-	movem.l	(a7)+,d1-d4                        	| [$1317: pop  de] [freq=low, count=0%]
-	SET_C_FROM_X
-	rts                                    	| [$1318: ret] return C set or not [freq=high, count=81%]
-
+	cmp.b	#0x20,d3
+	jcc		1f
+	cmp.b	#0x38,d4
+	jcc		1f
+	GET_UNCHECKED_ADDRESS	0x828f,a0
+	moveq	#0,d7
+	move.b	(a0),d7
+	lsl.w	#8,d7			| map page = high byte of Z80 DE
+	move.b	d4,d7
+	lsl.b	#2,d7			| E*4 (E < 0x38: no overflow)
+	move.l	d1,-(a7)
+	move.b	d3,d1
+	lsr.b	#3,d1
+	or.b	d1,d7			| + D>>3: Z80 E after the 2 rl e
+	move.l	a6,a0
+	add.l	d7,a0
+	move.b	d3,d1
+	not.b	d1			| 7-(D and 7): btst on memory is modulo 8
+	btst	d1,(a0)
+	sne		d7
+	move.l	(a7)+,d1
+	add.b	d7,d7			| C = X = bit
+	rts
+1:
+	SET_XC_FLAGS
+	rts
 l_1319:
 	move.b	d2,d0                           	| [$1319: ld   a,c] [freq=low, count=0%]
 	movem.l	(a7)+,d1-d4                        	| [$131b: pop  de] [freq=low, count=0%]
