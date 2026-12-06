@@ -2009,8 +2009,13 @@ platform_init:
 	move.l	(a7)+,(0x68,a1)
 	pea		_vblank(pc)
 	move.l	(a7)+,(0x6C,a1)
+	pea		level5_interrupt(pc)
+	move.l	(a7)+,(0x74,a1)
 	pea		_nmi(pc)
 	move.l	(a7)+,(0x7C,a1)
+	* enable RBF (level 5), triggered by the copper at line 0
+	* (INTEN is set by osd_enable_interrupts)
+	move.w	#0x8800,intena(a5)
 
 	* soundfx lib
 	lea		_custom,a6
@@ -2767,7 +2772,8 @@ set_status_bitplanes:
 * So the values are computed in the copper interrupt (scrolling known)
 * but written in the copperlist only when the copper and bitplane DMA
 * are not using them: immediately if the interrupt ends late enough,
-* else in the next VERTB interrupt.
+* else by the level 5 interrupt the copper requests at line 0 (it can
+* interrupt a level 3 handler that is still running on slow machines).
 * -------------------------------------------------------------------
 
 * called from copper interrupt
@@ -2777,7 +2783,7 @@ set_main_bitplanes:
 
 compute_main_bitplanes:
 	movem.l	d0-d3/a0-a1,-(a7)
-	clr.b	main_bitplanes_pending	| VERTB may interrupt us (IPL 0 after do_irq)
+	clr.b	main_bitplanes_pending	| level 5 may interrupt us: nothing applied until complete
 	moveq	#0,d0
 	moveq	#0,d2
 	move.b	scroll_y,d0
@@ -2845,7 +2851,7 @@ compute_main_bitplanes:
 	rts
 
 * applies the computed values if the copper and the bitplane
-* DMA are not using them, else waits for the next call (VERTB)
+* DMA are not using them, else waits for the next call (level 5)
 * must be called in supervisor mode (interrupts)
 apply_pending_main_bitplanes:
 	tst.b	main_bitplanes_pending
@@ -3100,6 +3106,14 @@ osd_read_dsw:
 level2_interrupt:
 	bsr		handle_keyboard
 	move.w	#8,_custom+intreq
+	rte
+
+* level 5 (RBF), requested by the copper at line 0: can interrupt
+* the level 3 handler, so the scroll is always applied on time
+level5_interrupt:
+	move.w	#0x0800,_custom+intreq
+	move.w	#0x0800,_custom+intreq	| twice (040/pistorm)
+	jbsr	apply_pending_main_bitplanes
 	rte
 	
 handle_keyboard:
@@ -4006,6 +4020,10 @@ debug_color:
 	
 	* main copperlist
 game_copperlist:
+	* line 0: level 5 (RBF) interrupt, applies the scroll computed in the
+	* previous copper interrupt before the top pointers are used (line 8),
+	* even if the level 3 handler is still running (slow machines)
+	.word	intreq,0x8800
 	* all sprites have the same palette no need to specify odd or even
 	* black color background plane
 	DECL_COLORS	TOTAL_NB_COLORS,TOTAL_NB_COLORS
