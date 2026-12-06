@@ -2236,9 +2236,9 @@ update_main_tile:
 	* do it 4 times because of wrapping scrolling
 	.macro	COPY_MAIN_TILE_PLANE_ROW
 	move.b	d0,(offset,a1)  | buffer
-	move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2,a1)  | X mirror buffer
-	*move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2+MAIN_SCREEN_PLANE_SIZE/2,a1)  | buffer
-	*move.b	d0,(offset+MAIN_SCREEN_PLANE_SIZE/2,a1)  | buffer
+	move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2,a1)  | buffer
+	move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2+MAIN_SCREEN_PLANE_SIZE/2,a1)  | buffer
+	move.b	d0,(offset+MAIN_SCREEN_PLANE_SIZE/2,a1)  | buffer
 	.endm
 	
 	.macro	CLEAR_MAIN_TILE_PLANE
@@ -2246,8 +2246,8 @@ update_main_tile:
 	.rept	8
 	clr.b	(offset,a1)
 	clr.b	(offset+NB_BYTES_PER_MAIN_ROW/2,a1)
-	*clr.b	(offset+NB_BYTES_PER_MAIN_ROW/2+MAIN_SCREEN_PLANE_SIZE/2,a1)
-	*clr.b	(offset+MAIN_SCREEN_PLANE_SIZE/2,a1)
+	clr.b	(offset+NB_BYTES_PER_MAIN_ROW/2+MAIN_SCREEN_PLANE_SIZE/2,a1)
+	clr.b	(offset+MAIN_SCREEN_PLANE_SIZE/2,a1)
 	.set	offset,offset+NB_BYTES_PER_MAIN_ROW
 	.endr	
 	.endm
@@ -2718,25 +2718,6 @@ set_status_bitplanes:
 set_main_bitplanes:
 	movem.l	a0-a2/d0-d3,-(a7)
 	
-
-	.ifdef	DEBUG_COPPER_ROWS
-	lea	bitplane_row_list,a0
-	move.w	#0x92,d0
-	
-0:
-	move.l 	(a0)+,a1
-	cmp.l	#0xDEADBEEF,A1
-	jeq		1f
-	move.w	#color,4(a1)
-	move.w	#0xF0F,6(a1)
-	move.l	(a0)+,a1
-	move.w	#color,4(a1)
-	move.w	#0xF,6(a1)
-	dbf		d0,0b
-	
-1:
-	.endif
-	
 	* set bitplanes
 	moveq	#0,d0
 	moveq	#0,d2
@@ -2758,12 +2739,12 @@ set_main_bitplanes:
 	move.w	(2,a2,d2.w*4),d3	| X offset in d3
 	.endif
 	add.w	d3,d0				| X+Y offset
-
+	
     moveq #NB_PLAYFIELD_PLANES-1,d1
  	move.l	#MAIN_SCREEN_PLANE_SIZE,d2
     move.l	playfield_displayed_screen_ptr(pc),a0
 	add.w	d0,a0		| X/Y scroll offset
-	move.l	a0,d0		| first bitplane screen pointer	
+	move.l	a0,d0		| first bitplane screen pointer
  	lea	main_bitplanes+2,a0  | address in copperlist
 1:
     swap d0
@@ -2773,65 +2754,6 @@ set_main_bitplanes:
     addq.w  #8,a0
     add.l d2,d0
     dbf d1,1b
-	
-	moveq	#0,d0
-	move.b	scroll_y,d0
-
-	cmp.w	#0x31,d0
-	jcs		2f
-	neg.w	d0
-	* scroll Y > 0x20: we need to wrap the bitplanes
-	add.w	#256+0x40,d0
-    move.l	playfield_displayed_screen_ptr(pc),a0
-	add.w	d3,a0		| X scroll offset, Y = 0 (wrap)
-	* now pick the proper copperlist entry
-	lea		bitplane_row_list,a2
-	add.w	d0,d0
-	add.w	d0,d0
-	move.l	(a2,d0.w),a2
-	move.l	previous_wrap_copper_entry,d1
-
-	.ifdef	DEBUG_COPPER_ROWS
-	move.w	#color,4(a2)
-	move.w	#0xF00,6(a2)
-	.else
-	lea	(4,a2),a1
-	move.l	a0,d0
-	move.w	#bplpt,d3
-	
-*	move.w	#color,(A1)+
-*	move.w	#0xF00,(a1)+
-	
-	.rept	NB_PLAYFIELD_PLANES
-	swap	d0		| upper nibble
-	move.w	d3,(a1)+	| bplpt (high)
-	addq	#2,d3
-	move.w	d0,(a1)+ 
-	swap	d0		| lower nibble
-	move.w	d3,(a1)+  | bplpt (low)
-	addq	#2,d3
-	move.w	d0,(a1)+
-	add.l	#MAIN_SCREEN_PLANE_SIZE,d0
-	addq	#4,d3	| dual playfield!!
-	.endr
-	.endif
-	
-	tst.l	d1		| no previous: don't reset
-	jeq		3f
-	cmp.l	d1,a2
-	jeq		3f		| same: don't change (horizontal scroll)
-	* reset previous entry
-	move.l	d1,a1
-	addq	#4,a1
-	move.w	#0x1FE,d0
-	.rept	NB_PLAYFIELD_PLANES*2
-	move.w	d0,(a1)
-	addq	#4,a1
-	.endr
-3:
-	move.l	a2,previous_wrap_copper_entry
-2:
-
 	movem.l	(a7)+,a0-a2/d0-d3
     rts
 
@@ -3550,8 +3472,6 @@ status_log_name:
 looped_sound_enabled:
 	.long	0
 
-previous_wrap_copper_entry:
-	.long	0
 previous_radar_addresses_ptr:
 	.long	0
 
@@ -3723,38 +3643,6 @@ playfield_drawn_screen_ptr:
 playfield_displayed_screen_ptr:
 	.long	0
 
-PH_SIZE = NB_PLAYFIELD_PLANES*8+4
-
-* 224 pointers on copper lines, that we'll use for copper split
-bitplane_row_list:
-	.set     address, bitplane_rows_19_80
-	.rept	0x80-0x19
-	.long	address
-	.set	address,address+PH_SIZE
-	.endr
-	.set     address, bitplane_rows_81_94
-	.rept	0x14
-	.long	address
-	.set	address,address+PH_SIZE
-	.endr
-	.set     address, bitplane_rows_94_fe
-	.rept	0xff-0x94
-	.long	address
-	.set	address,address+PH_SIZE
-	.endr
-	.set     address, bitplane_rows_100_103
-	.rept	4
-	.long	address
-	.set	address,address+PH_SIZE
-	.endr
-	.set     address, bitplane_rows_104_123
-	.rept	124-104+14+0x20
-	.long	address
-	.set	address,address+PH_SIZE
-	.endr
-	.rept	4
-	.long	0xDEADBEEF
-	.endr
 
 	.include	"sound_entries.68k"
 	
@@ -3899,20 +3787,33 @@ game_copperlist:
 	DECL_COLORS	0,TOTAL_NB_COLORS
 	* priority: BOBs playfield on top
 	.word	bplcon2,BASE_BPLCON2_VALUE
+	.word	0x0801,0xFFFE
 
 	* enable sprite colors now
 
+main_bitplanes:
+	DECL_EVEN_BITPLANES	0,NB_PLAYFIELD_PLANES
+	.word	0x0901,0xFFFE	
+status_bitplanes:
+	DECL_EVEN_BITPLANES	4,NB_PLAYFIELD_PLANES
 
 	.word	bplcon1
 fine_x_scroll_value:
 	.word	0
 
+*bitplane_row_40
+*bitplane_rows_41_80
+*bitplane_rows_81_94
+*bitplane_rows_94_ff
+*bitplane_rows_100_103
+*bitplane_rows_104_123
 
 game_sprites:
 	DECL_SPRITES
 game_sprites_end:
 
-	.word	0x1701,0xFFFE
+
+	.word	0x3F01,0xFFFE
 	.ifdef	AGA_VERSION
 	.word	bplcon3,BASE_BPLCON3_VALUE+(1<<13)
 sprite_colors:
@@ -3924,24 +3825,18 @@ sprite_colors:
 	DECL_COLORS	16,16
 	.endif
 
+	.set	row,0x40
+bitplane_row_40:
+	BITPLANE_PLACEHOLDER	row
 status_colors:
 	DECL_COLORS	TOTAL_NB_COLORS,TOTAL_NB_COLORS
 main_colors:
 	DECL_COLORS	0,TOTAL_NB_COLORS
 
-	.word	0x1701,0xFFFE	
-status_bitplanes:
-	DECL_EVEN_BITPLANES	4,NB_PLAYFIELD_PLANES
-	.word	0x1801,0xFFFE
-main_bitplanes:
-	DECL_EVEN_BITPLANES	0,NB_PLAYFIELD_PLANES
-
-	.set	row,0x19
-
 	* until mid-line wait & extra interrupt
 
-bitplane_rows_19_80:
-	.rept	0x80-0x19
+bitplane_rows_41_80:
+	.rept	0x40
 	.set	row,row+1
 	BITPLANE_PLACEHOLDER	row
 	.endr
@@ -3963,15 +3858,15 @@ player_radar_dot_color:
 	.word	0x888	| flashing gray from car radar dot
 	.word	color+4+TOTAL_NB_COLORS*2,0xA00    | red enemy cars
 
-bitplane_rows_94_fe:
+bitplane_rows_94_ff:
 	.rept	0xFF-0x94
 	.set	row,row+1
 	BITPLANE_PLACEHOLDER	row
 	.endr
 	* pal limit
-    .word  0xFFCF,0xFFFE       | PAL wait
+    .word  0xFFDF,0xFFFE       | PAL wait
 bitplane_rows_100_103:
-	.set	row,-1
+	.set	row,0
 	.rept	4
 	.set	row,row+1
 	BITPLANE_PLACEHOLDER	row
@@ -3982,13 +3877,13 @@ bitplane_rows_100_103:
 	.word	 intreq,0x8010
 
 bitplane_rows_104_123:
-	.rept	0x34+14
+	.rept	0x1F
 	.set	row,row+1
 	BITPLANE_PLACEHOLDER	row
 	.endr
 	
 
-     .long    -2				| end of copperlist	
+     .long    -2					
 
 	* aligning on 8 bytes so .align will work
 	* in the next datachip sections
