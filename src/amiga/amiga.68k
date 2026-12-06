@@ -103,7 +103,12 @@ NB_BYTES_PER_MAIN_ROW = 64
 NB_STATUS_LINES = 256
 NB_BYTES_PER_STATUS_ROW = 40
 NB_LINES = 512
-NB_PLAYFIELD_LINES = NB_LINES
+* main playfield: the 256 map lines only once (Y wrap is done with a
+* copper split), plus a copy of the first tile row below line 255 so
+* the split can be delayed by a few lines when the copper is too busy
+MAIN_MAP_LINES = 256
+MAIN_EXTRA_LINES = 8
+NB_PLAYFIELD_LINES = MAIN_MAP_LINES+MAIN_EXTRA_LINES
 
 
 MAIN_SCREEN_PLANE_SIZE = NB_BYTES_PER_MAIN_ROW*NB_PLAYFIELD_LINES
@@ -111,6 +116,21 @@ STATUS_SCREEN_PLANE_SIZE = NB_BYTES_PER_STATUS_ROW*NB_STATUS_LINES
 
 STATUS_SCREEN_SIZE = STATUS_SCREEN_PLANE_SIZE*NB_PLAYFIELD_PLANES
 MAIN_SCREEN_SIZE = MAIN_SCREEN_PLANE_SIZE*NB_PLAYFIELD_PLANES
+
+* raster lines (PAL). diwstrt/diwstop are built from these
+DISPLAY_START_LINE = 0x34	| first line with bitplane DMA
+DISPLAY_STOP_LINE = 0x124	| first line without bitplane DMA
+NTSC_LAST_LINE = 0x106		| last line of a NTSC frame (display stop never reached)
+
+* fixed events of the game copperlist. A copper split block sits
+* just before each of them (see split_blocks_table)
+COPPER_TOP_LINE = 0x08		| main bitplane pointers loaded there
+SPRITE_COLORS_LINE = 0x3F
+COLORS_LINE = 0x40			| status & main palettes
+MID_SCREEN_IRQ_LINE = 0x80
+RADAR_COLORS_LINE = 0x94
+RADAR_RESTORE_LINE = 0x104
+NB_SPLIT_BLOCKS = 7
 START_HOST_SPRITE = 0
 NB_HOST_SPRITES = 8-START_HOST_SPRITE
 
@@ -370,7 +390,8 @@ _user:
 2:
 
 	bsr		set_status_bitplanes
-	bsr		set_main_bitplanes
+	jbsr	compute_main_bitplanes
+	jbsr	apply_main_bitplanes	| init: copperlist not running, no beam check
 
 	move.w	#TOTAL_NB_COLORS,d0
 	lea		main_palette,a0
@@ -435,28 +456,6 @@ _user:
 
 
 
-	
-
-	move.l	cheat_flags,d0
-	btst	#0,d0
-	beq.b	0f
-	st		cheat_used
-0:
-	btst	#1,d0
-	beq.b	0f
-	st		infinite_lives_flag
-	st		cheat_used
-0:
-	btst	#2,d0
-	beq.b	0f
-	st		cheat_used
-0:
-	move.l	cheat_flags,d0
-	btst	#3,d0
-	beq.b	0f
-	st		cheat_used
-
-0:
 		
 	jsr	 _detect_controller_types 
 
@@ -767,6 +766,10 @@ _vblank:
 	move.w	(intreqr,a5),d0
 	btst	#5,d0
 	beq.b		1f
+
+	* vertical blank: bitplane DMA is off and the copper restarts,
+	* good time to apply what the copper interrupt computed
+	jbsr	apply_pending_main_bitplanes
 
 	tst.b	_mt_E8Trigger
 	jeq		0f
@@ -1923,6 +1926,9 @@ platform_init:
 	st.b	ntsc_flag
 	* disable extra mid-screen interrupt, as it would be too fast (NTSC)
 	move.w	#0x1FE,pal_intreq_block_game
+	move.w	#DISPLAY_START_LINE-NTSC_Y_SHIFT,first_dma_line
+	* display stop line is beyond the end of the NTSC frame
+	move.w	#NTSC_LAST_LINE,last_dma_line
 0:
 	.ifdef	AGA_VERSION
     move.w #0x0610+BORDERBLANK,bplcon0(a5) | 8 bitplanes, dual playfield, borderblank
@@ -1934,8 +1940,8 @@ platform_init:
     move.w #BASE_BPLCON2_VALUE,bplcon2(a5)
 
  	*         VVHH
-    move.w #0x3489+7,d0
-    move.w #0x24A0,d1
+    move.w #((DISPLAY_START_LINE&0xFF)<<8)+0x89+7,d0
+    move.w #((DISPLAY_STOP_LINE&0xFF)<<8)+0xA0,d1
 	cmp.l	#NTSC_MONITOR_ID,monitor
 	jne		0f
 	sub.w	#NTSC_Y_SHIFT<<8,d0
@@ -2154,7 +2160,23 @@ compute_tile_xy:
 * < D1: tile attribute
 
 update_main_tile:
+	move.l	playfield_drawn_screen_ptr,a1
+	move.w	d7,d2
+	and.w	#0x3E0,d2		| tile row, also for the attribute path (0x400-0x7FF)
+	jne		draw_main_tile		| not the first tile row: one copy
+	* first tile row: also draw it below map line 255 (lines 256-263)
+	* so the copper split can be delayed (see compute_main_bitplanes)
+	movem.l	d0-d1/d7/a1,-(a7)
+	jbsr	draw_main_tile
+	movem.l	(a7)+,d0-d1/d7/a1
+	lea		(NB_BYTES_PER_MAIN_ROW*MAIN_MAP_LINES,a1),a1
+	* and fall through for the second copy
 
+* < D7: 0-0x400 address
+* < D0: tile code
+* < D1: tile attribute
+* < A1: start of main playfield first plane
+draw_main_tile:
 	moveq	#0,d2
 	moveq	#0,d3
 	move.b	d0,d2	| code
@@ -2167,7 +2189,6 @@ update_main_tile:
 	* updating bitplanes
 	move.l	#MAIN_SCREEN_PLANE_SIZE,d5
 	move.w	#NB_PLAYFIELD_PLANES-1,d4
-	move.l	playfield_drawn_screen_ptr,a1
 
 	lea		mulNB_BYTES_PER_MAIN_ROW_table,A2
 	add.w	d1,d1
@@ -2233,12 +2254,11 @@ update_main_tile:
 	* blitter is not used here, no need to wait for it
 	jmp		(a4)
 	
-	* do it 4 times because of wrapping scrolling
+	* do it twice because of wrapping scrolling in X
+	* (Y wrap is a copper split, see set_main_bitplanes)
 	.macro	COPY_MAIN_TILE_PLANE_ROW
 	move.b	d0,(offset,a1)  | buffer
-	move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2,a1)  | buffer
-	move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2+MAIN_SCREEN_PLANE_SIZE/2,a1)  | buffer
-	move.b	d0,(offset+MAIN_SCREEN_PLANE_SIZE/2,a1)  | buffer
+	move.b	d0,(offset+NB_BYTES_PER_MAIN_ROW/2,a1)  | X wrap copy
 	.endm
 	
 	.macro	CLEAR_MAIN_TILE_PLANE
@@ -2246,8 +2266,6 @@ update_main_tile:
 	.rept	8
 	clr.b	(offset,a1)
 	clr.b	(offset+NB_BYTES_PER_MAIN_ROW/2,a1)
-	clr.b	(offset+NB_BYTES_PER_MAIN_ROW/2+MAIN_SCREEN_PLANE_SIZE/2,a1)
-	clr.b	(offset+MAIN_SCREEN_PLANE_SIZE/2,a1)
 	.set	offset,offset+NB_BYTES_PER_MAIN_ROW
 	.endr	
 	.endm
@@ -2715,47 +2733,224 @@ set_status_bitplanes:
 	movem.l	(a7)+,a0-a1/d0-d2
     rts
 
+* -------------------------------------------------------------------
+* main playfield scrolling with copper split
+*
+* The playfield buffer holds the 256 map lines once (X is still
+* duplicated at +32 bytes). Raster line first_dma_line+j shows map line
+* (scroll_y+j) mod 256, exactly like the old 512-line buffer did.
+* The pointer reaches map line 256 at raster line
+*
+*    split = first_dma_line + 256 - scroll_y
+*
+* where the copper reloads the main bitplane pointers with map line 0
+* (same X offset). No split if scroll_y=0 or if split > last_dma_line.
+*
+* The copperlist has fixed events (sprite colors, palettes, mid-screen
+* irq, radar colors, PAL wrap wait, radar restore). A split block
+* (WAIT + bplpt MOVEs) sits before each of them and covers the lines
+* up to that event's line (included), so the copperlist stays sorted.
+* One block at most is enabled, the others are copper no-ops.
+*
+* Top pointers, fine scroll and split block must change together,
+* else the top and the bottom of the screen don't match for a frame.
+* So the values are computed in the copper interrupt (scrolling known)
+* but written in the copperlist only when the copper and bitplane DMA
+* are not using them: immediately if the interrupt ends late enough,
+* else in the next VERTB interrupt.
+* -------------------------------------------------------------------
+
+* called from copper interrupt
 set_main_bitplanes:
-	movem.l	a0-a2/d0-d3,-(a7)
-	
-	* set bitplanes
+	jbsr	compute_main_bitplanes
+	jra		apply_pending_main_bitplanes
+
+compute_main_bitplanes:
+	movem.l	d0-d3/a0-a1,-(a7)
+	clr.b	main_bitplanes_pending	| VERTB may interrupt us (IPL 0 after do_irq)
 	moveq	#0,d0
 	moveq	#0,d2
 	move.b	scroll_y,d0
 	move.b	scroll_x,d2
-	lea		mulNB_BYTES_PER_MAIN_ROW_table,a2
+	lea		scroll_table,a1
 	.ifdef	NO68020
-	add.w	d0,d0
-	move.w	(a2,d0.w),d0		| compute Y offset
 	add.w	d2,d2
 	add.w	d2,d2
-	lea		scroll_table,a2
-	move.w	(a2,d2.w),fine_x_scroll_value
-	move.w	(2,a2,d2.w),d3		| X offset in d3
+	move.w	(a1,d2.w),pending_fine_x_scroll
+	move.w	(2,a1,d2.w),d3		| X offset in d3
 	.else
-	move.w 	(a2,d0.w*2),d0
-	lea		scroll_table,a2
-	move.w	(a2,d2.w*4),fine_x_scroll_value
-	move.w	(2,a2,d2.w*4),d3	| X offset in d3
+	move.w	(a1,d2.w*4),pending_fine_x_scroll
+	move.w	(2,a1,d2.w*4),d3	| X offset in d3
 	.endif
-	add.w	d3,d0				| X+Y offset
-	
-    moveq #NB_PLAYFIELD_PLANES-1,d1
- 	move.l	#MAIN_SCREEN_PLANE_SIZE,d2
-    move.l	playfield_displayed_screen_ptr(pc),a0
-	add.w	d0,a0		| X/Y scroll offset
-	move.l	a0,d0		| first bitplane screen pointer
- 	lea	main_bitplanes+2,a0  | address in copperlist
+
+	* after the split: map line 0, same X offset
+	move.l	playfield_displayed_screen_ptr(pc),a0
+	add.w	d3,a0
+	move.l	a0,pending_split_ptr
+	* top of the screen: map line scroll_y, same X offset
+	lea		mulNB_BYTES_PER_MAIN_ROW_table,a1
+	.ifdef	NO68020
+	move.w	d0,d1
+	add.w	d1,d1
+	add.w	(a1,d1.w),a0
+	.else
+	add.w	(a1,d0.w*2),a0
+	.endif
+	move.l	a0,pending_top_ptr
+
+	* raster line of the split, if any
+	moveq	#0,d1				| 0: no split
+	tst.w	d0
+	jeq		1f					| scroll_y=0: map line 255 is never passed
+	neg.w	d0
+	add.w	#MAIN_MAP_LINES,d0	| number of lines displayed before map line 256
+	add.w	first_dma_line,d0	| raster line that must show map line 0
+
+	.ifdef	AGA_VERSION
+	* AGA: 8 lowres planes leave no DMA slot to the copper during the
+	* fetch, so sprite colors (0x3F) + palettes (0x40) keep the copper
+	* busy until the start of line 0x42. A split block for 0x41 or 0x42
+	* would run after the fetch has started. Delay the split to 0x43:
+	* lines in between show map lines 256+, i.e. the copy of the first
+	* tile row (see update_main_tile)
+	cmp.w	#COLORS_LINE+1,d0
+	jcs		2f
+	cmp.w	#COLORS_LINE+2,d0
+	jhi		2f
+	move.w	#COLORS_LINE+3,d2
+	sub.w	d0,d2				| number of lines the split is delayed by
+	mulu	#NB_BYTES_PER_MAIN_ROW,d2
+	add.l	d2,pending_split_ptr	| skip the map lines shown from the copy
+	move.w	#COLORS_LINE+3,d0
+2:
+	.endif
+
+	cmp.w	last_dma_line,d0
+	jhi		1f					| line not fetched: no split needed
+	move.w	d0,d1
 1:
-    swap d0
-    move.w d0,(a0)
-    swap d0
-    move.w d0,(4,a0)    
-    addq.w  #8,a0
-    add.l d2,d0
-    dbf d1,1b
-	movem.l	(a7)+,a0-a2/d0-d3
-    rts
+	move.w	d1,pending_split_line
+	st.b	main_bitplanes_pending	| set last: values complete
+	movem.l	(a7)+,d0-d3/a0-a1
+	rts
+
+* applies the computed values if the copper and the bitplane
+* DMA are not using them, else waits for the next call (VERTB)
+* must be called in supervisor mode (interrupts)
+apply_pending_main_bitplanes:
+	tst.b	main_bitplanes_pending
+	jeq		2f
+	move.w	sr,-(a7)
+	move.w	#0x2700,sr			| nothing must delay the writes once the beam is checked
+	movem.l	d0-d1/a0,-(a7)
+	lea		_custom,a0
+1:
+	* read twice: the 2 words of VPOSR/VHPOSR can come from 2 different lines
+	move.l	(vposr,a0),d0
+	move.l	(vposr,a0),d1
+	lsr.l	#8,d0
+	lsr.l	#8,d1
+	and.w	#0x1FF,d0
+	and.w	#0x1FF,d1
+	cmp.w	d0,d1
+	jne		1b
+	cmp.w	#COPPER_TOP_LINE-2,d0
+	jcs		3f					| copper hasn't loaded the top pointers yet: safe
+	cmp.w	last_dma_line,d0
+	jls		4f					| this frame is still being displayed: not now
+3:
+	jbsr	apply_main_bitplanes
+4:
+	movem.l	(a7)+,d0-d1/a0
+	move.w	(a7)+,sr
+2:
+	rts
+
+* writes the computed values in the copperlist, no beam check
+apply_main_bitplanes:
+	movem.l	d0-d4/a0-a1,-(a7)
+	move.l	#MAIN_SCREEN_PLANE_SIZE,d2
+
+	* top of the screen pointers and fine scroll
+	move.l	pending_top_ptr,d0
+	lea		main_bitplanes+2,a0  | address in copperlist
+	moveq	#NB_PLAYFIELD_PLANES-1,d1
+0:
+	swap	d0
+	move.w	d0,(a0)
+	swap	d0
+	move.w	d0,(4,a0)
+	addq.w	#8,a0
+	add.l	d2,d0
+	dbf		d1,0b
+	move.w	pending_fine_x_scroll,fine_x_scroll_value
+
+	* turn all split blocks into copper no-ops
+	lea		split_blocks_table,a1
+	move.w	#0x1FE,d3			| MOVE to 0x1FE does nothing
+	moveq	#NB_SPLIT_BLOCKS-1,d1
+1:
+	move.l	(4,a1),a0
+	addq.w	#8,a1
+	moveq	#NB_PLAYFIELD_PLANES*2,d4	| WAIT + 2 MOVEs per plane, minus 1 for dbf
+2:
+	move.w	d3,(a0)				| WAIT becomes MOVE 0x1FE,0xFFFE
+	addq.w	#4,a0
+	dbf		d4,2b
+	dbf		d1,1b
+
+	* enable the block covering the split line
+	move.w	pending_split_line,d0
+	jeq		10f					| no split this frame
+	lea		split_blocks_table,a1
+3:
+	cmp.w	(a1),d0				| last line covered by this block
+	jls		4f
+	addq.w	#8,a1
+	jra		3b
+4:
+	move.l	(4,a1),a0
+	move.w	d0,d1
+	lsl.w	#8,d1				| VP: bits 7-0 of the line (0x100+ blocks are after the 0xFFDF wait)
+	addq.w	#1,d1				| HP=0, bit 0 set: WAIT
+	move.w	d1,(a0)
+	addq.w	#4,a0				| WAIT mask stays 0xFFFE
+	move.l	pending_split_ptr,d0
+	move.w	#bplpt,d1			| main playfield: odd planes 1,3,5(,7)
+	moveq	#NB_PLAYFIELD_PLANES-1,d4
+5:
+	swap	d0
+	move.w	d1,(a0)+			| bplxpth
+	move.w	d0,(a0)+
+	swap	d0
+	addq.w	#2,d1
+	move.w	d1,(a0)+			| bplxptl
+	move.w	d0,(a0)+
+	addq.w	#6,d1				| skip even plane (status playfield)
+	add.l	d2,d0
+	dbf		d4,5b
+10:
+	clr.b	main_bitplanes_pending
+	movem.l	(a7)+,d0-d4/a0-a1
+	rts
+
+* last line covered (included), 0, block address in copperlist
+* sorted by line, last entry covers everything below
+split_blocks_table:
+	.word	SPRITE_COLORS_LINE,0
+	.long	split_block_3f
+	.word	COLORS_LINE,0
+	.long	split_block_40
+	.word	MID_SCREEN_IRQ_LINE,0
+	.long	split_block_80
+	.word	RADAR_COLORS_LINE,0
+	.long	split_block_94
+	.word	0xFF,0
+	.long	split_block_ff
+	.word	RADAR_RESTORE_LINE,0
+	.long	split_block_104
+	.word	0x1FF,0
+	.long	split_block_end
 
 scroll_table:
 	.include	"scroll_table_16.68k"
@@ -3643,6 +3838,24 @@ playfield_drawn_screen_ptr:
 playfield_displayed_screen_ptr:
 	.long	0
 
+* copper split state, computed by compute_main_bitplanes,
+* written to the copperlist by apply_main_bitplanes
+pending_top_ptr:
+	.long	0
+pending_split_ptr:
+	.long	0
+pending_split_line:
+	.word	0		| 0: no split
+pending_fine_x_scroll:
+	.word	0
+first_dma_line:
+	.word	DISPLAY_START_LINE
+last_dma_line:
+	.word	DISPLAY_STOP_LINE-1
+main_bitplanes_pending:
+	.byte	0
+	.align	2
+
 
 	.include	"sound_entries.68k"
 	
@@ -3739,11 +3952,13 @@ cpu_log_enable:
 	.endr
 	.endm
 
-	.macro	BITPLANE_PLACEHOLDER	param
-	.word	0x01+(\param*256),0xFFFE		| wait till start of row
+	* copper split block: WAIT + 2 MOVEs per main plane.
+	* Disabled (default): all are MOVEs to 0x1FE (copper no-op)
+	.macro	SPLIT_BLOCK
+	.word	0x1FE,0xFFFE		| WAIT (split line, hpos 0) when enabled
 	.rept	NB_PLAYFIELD_PLANES
-	.word	0x1FE,0
-	.word	0x1FE,0
+	.word	0x1FE,0			| bplxpth when enabled
+	.word	0x1FE,0			| bplxptl when enabled
 	.endr
 	.endm
 	
@@ -3787,7 +4002,7 @@ game_copperlist:
 	DECL_COLORS	0,TOTAL_NB_COLORS
 	* priority: BOBs playfield on top
 	.word	bplcon2,BASE_BPLCON2_VALUE
-	.word	0x0801,0xFFFE
+	.word	(COPPER_TOP_LINE<<8)+0x01,0xFFFE
 
 	* enable sprite colors now
 
@@ -3801,19 +4016,19 @@ status_bitplanes:
 fine_x_scroll_value:
 	.word	0
 
-*bitplane_row_40
-*bitplane_rows_41_80
-*bitplane_rows_81_94
-*bitplane_rows_94_ff
-*bitplane_rows_100_103
-*bitplane_rows_104_123
-
 game_sprites:
 	DECL_SPRITES
 game_sprites_end:
 
 
-	.word	0x3F01,0xFFFE
+	* copper split blocks (see set_main_bitplanes): each covers the
+	* lines up to the fixed event that follows it (included). A block
+	* enabled on the line of that event runs before the event's MOVEs,
+	* so its writes are done well before ddfstrt (0x38)
+
+split_block_3f:
+	SPLIT_BLOCK
+	.word	(SPRITE_COLORS_LINE<<8)+0x01,0xFFFE
 	.ifdef	AGA_VERSION
 	.word	bplcon3,BASE_BPLCON3_VALUE+(1<<13)
 sprite_colors:
@@ -3825,63 +4040,47 @@ sprite_colors:
 	DECL_COLORS	16,16
 	.endif
 
-	.set	row,0x40
-bitplane_row_40:
-	BITPLANE_PLACEHOLDER	row
+split_block_40:
+	SPLIT_BLOCK
+	.word	(COLORS_LINE<<8)+0x01,0xFFFE
 status_colors:
 	DECL_COLORS	TOTAL_NB_COLORS,TOTAL_NB_COLORS
 main_colors:
 	DECL_COLORS	0,TOTAL_NB_COLORS
 
 	* until mid-line wait & extra interrupt
-
-bitplane_rows_41_80:
-	.rept	0x40
-	.set	row,row+1
-	BITPLANE_PLACEHOLDER	row
-	.endr
-
+split_block_80:
+	SPLIT_BLOCK
+	.word	(MID_SCREEN_IRQ_LINE<<8)+0x01,0xFFFE
 pal_intreq_block_game:
 	.word	 intreq,0x8014  | call copper interrupt in the middle of a frame, also flag so copper interrupt knows that we're going to call copper int
 
-bitplane_rows_81_94:
-	.rept	0x14
-	.set	row,row+1
-	BITPLANE_PLACEHOLDER	row
-	.endr
-
+split_block_94:
+	SPLIT_BLOCK
+	.word	(RADAR_COLORS_LINE<<8)+0x01,0xFFFE
 	* Y of the radar, dynamic colors that match the bitset ops
 	* from draw_radar_dot. On AGA dyn color shift is 32 on ECS it's 16 (second/status playfield)
-	
+
 	.word	color+14+TOTAL_NB_COLORS*2
 player_radar_dot_color:
 	.word	0x888	| flashing gray from car radar dot
 	.word	color+4+TOTAL_NB_COLORS*2,0xA00    | red enemy cars
 
-bitplane_rows_94_ff:
-	.rept	0xFF-0x94
-	.set	row,row+1
-	BITPLANE_PLACEHOLDER	row
-	.endr
-	* pal limit
+split_block_ff:
+	SPLIT_BLOCK
+	* pal limit. A split on line 0x100 is in the next block: its WAIT
+	* (0x00,0) passes at once, at the end of line 0xFF, after its fetch
     .word  0xFFDF,0xFFFE       | PAL wait
-bitplane_rows_100_103:
-	.set	row,0
-	.rept	4
-	.set	row,row+1
-	BITPLANE_PLACEHOLDER	row
-	.endr
 
+split_block_104:
+	SPLIT_BLOCK
+	.word	((RADAR_RESTORE_LINE&0xFF)<<8)+0x01,0xFFFE
 	.word	color+14+32,0x04b0	| restore
 	.word	color+4+32,0x0060   | radar dot colors
 	.word	 intreq,0x8010
 
-bitplane_rows_104_123:
-	.rept	0x1F
-	.set	row,row+1
-	BITPLANE_PLACEHOLDER	row
-	.endr
-	
+split_block_end:
+	SPLIT_BLOCK
 
      .long    -2					
 

@@ -804,6 +804,9 @@ l_03aa:
 	jcc	next_enemy_slot_03b7               	| [$03ac: jr   nc,next_enemy_slot_03b7] [freq=low, count=0%]
 * both X & Y distances are short: collision
 killed_03ae:
+	tst.b	invincible_flag
+	jne		next_enemy_slot_03b7
+	
 	CLR_I_FLAG                             	| [$03ae: ei] [freq=low, count=0%]
 	move.b	#0x01,d0                        	| [$03af: ld   a,$01] [freq=low, count=0%]
              	| [$03b1: ld   (interrupt_control_a181),a] [freq=low, count=0%]
@@ -4754,6 +4757,8 @@ l_15c4:
 	move.b	(a0),d0                         	| [...]
                                          | [$15cd: and  a]
 	jne	l_1673                             	| [$15ce: jp   nz,$1673] [freq=low, count=5%]
+	tst.b	invincible_flag
+	jne		l_15d7
 	MAKE_DE	a0                             	| [$15d1: ld   a,(de)] [freq=low, count=4%]
 	move.b	(a0),d0                         	| [...]
 	cmp.b	#0x03,d0                         	| [$15d2: cp   $03] [freq=low, count=4%]
